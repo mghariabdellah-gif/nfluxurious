@@ -2,6 +2,7 @@
 <html lang="fr"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>NFLUXURIOUS Garage</title>
+<link rel="manifest" href="manifest.json"><meta name="theme-color" content="#17171a"><link rel="icon" href="icon-192.png"><link rel="apple-touch-icon" href="icon-192.png">
 <meta name="claude:search" content="Application de gestion d'un garage de tôlerie et mécanique. On y suit les dossiers sinistre, les étapes de réparation, les pièces, les photos et les paiements. Interface mobile et PC en français.">
 <style>
 :root{--bg:#f4f3f0;--card:#fff;--ink:#17171a;--mut:#6b6b72;--line:#e2e0da;--acc:#8a6a1f;--bar:#17171a;--red:#b3261e;--green:#1e7a46}
@@ -32,6 +33,7 @@ nav button.on{color:var(--acc);font-weight:700}
 </style></head><body>
 <header>NFLUXURIOUS</header>
 <div id="msg" role="status"></div>
+<div style="padding:8px 12px 0"><button id="install" class="pri" hidden style="width:100%">⬇ Installer l'application</button></div>
 <main id="app"></main>
 <nav id="nav"></nav>
 <script src="https://cdn.jsdelivr.net/npm/docx@9.5.1/dist/index.iife.js"></script>
@@ -170,6 +172,11 @@ return X.Packer.toBlob(new X.Document({sections:[{properties:{page:{size:{width:
 let ai=null,dl=window.claude?null:{save:async({filename,data})=>{const u=URL.createObjectURL(data),l=document.createElement('a');l.href=u;l.download=filename;document.body.append(l);l.click();l.remove();setTimeout(()=>URL.revokeObjectURL(u),6e4)}};
 window.claude?.use?.('sample').then(x=>{ai=x;const b=$('#aibtn');if(b)b.hidden=!x});
 window.claude?.use?.('downloads').then(x=>dl=x);
+let prompt_=null;
+addEventListener('beforeinstallprompt',e=>{e.preventDefault();prompt_=e;$('#install').hidden=false});
+$('#install').onclick=async()=>{if(!prompt_)return;prompt_.prompt();await prompt_.userChoice;prompt_=null;$('#install').hidden=true};
+addEventListener('appinstalled',()=>$('#install').hidden=true);
+if('serviceWorker' in navigator&&!window.claude)navigator.serviceWorker.register('sw.js').catch(()=>{});
 window.claude?.hot?.snapshot?.(()=>({view,draft}));
 const start=s=>{if(s?.view){view=s.view;draft=s.draft}render()};
 window.claude?.hot?.ready?window.claude.hot.ready(start):start(window.claude?.hot?.data);
