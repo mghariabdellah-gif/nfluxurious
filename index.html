@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="fr"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>NFLUXURIOUS Garage</title>
+<meta name="claude:search" content="Application de gestion d'un garage de tôlerie et mécanique. On y suit les dossiers sinistre, les étapes de réparation, les pièces, les photos et les paiements. Interface mobile et PC en français.">
+<style>
+:root{--bg:#f4f3f0;--card:#fff;--ink:#17171a;--mut:#6b6b72;--line:#e2e0da;--acc:#8a6a1f;--bar:#17171a;--red:#b3261e;--green:#1e7a46}
+@media(prefers-color-scheme:dark){:root{--bg:#111113;--card:#1b1b1f;--ink:#eeeef0;--mut:#9b9ba3;--line:#303036;--acc:#d6b25e;--bar:#000;--red:#ff8a80;--green:#6fd39a}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.4 system-ui,sans-serif;padding-bottom:76px}
+header{background:var(--bar);color:#d6b25e;padding:14px 16px;font-weight:700;letter-spacing:3px}
+main{max-width:1000px;margin:auto;padding:12px}
+h2{font-size:17px;margin:14px 0 8px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px;margin-bottom:8px}
+.grid{display:grid;gap:8px;grid-template-columns:1fr 1fr}
+.list{display:grid;gap:8px;grid-template-columns:repeat(auto-fill,minmax(280px,1fr))}
+.list .card{margin:0;cursor:pointer}
+.big{font-size:22px;font-weight:700}.mut{color:var(--mut);font-size:13px}
+.red{color:var(--red)}.green{color:var(--green)}
+.tag{display:inline-block;border:1px solid var(--acc);color:var(--acc);border-radius:20px;padding:1px 9px;font-size:12px}
+label{display:block;font-size:12px;color:var(--mut);margin-top:8px}
+input,select,textarea{width:100%;min-width:0;font:inherit;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink)}
+button{font:inherit;padding:11px 14px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--ink);cursor:pointer}
+button.pri{background:var(--acc);border-color:var(--acc);color:var(--bg);font-weight:600}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px}
+.ligne{border-top:1px solid var(--line);margin-top:8px;padding-top:8px}
+.thumbs img{width:96px;height:96px;object-fit:cover;border-radius:8px}
+nav{position:fixed;bottom:0;left:0;right:0;display:flex;background:var(--card);border-top:1px solid var(--line)}
+nav button{flex:1;border:0;border-radius:0;padding:16px 4px}
+nav button.on{color:var(--acc);font-weight:700}
+#msg{color:var(--red);padding:0 16px}
+</style></head><body>
+<header>NFLUXURIOUS</header>
+<div id="msg" role="status"></div>
+<main id="app"></main>
+<nav id="nav"></nav>
+<script src="https://cdn.jsdelivr.net/npm/docx@9.5.1/dist/index.iife.js"></script>
+<script>
+const KEY='nflux_v1';
+const STEPS=['Réception','Devis','Expertise','Pièces','Réparation','Livraison','Paiement','Clôturé'];
+const LIMIT={'Devis':2,'Expertise':5,'Pièces':7,'Paiement':30};
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const money=n=>(Number(n)||0).toLocaleString('fr-FR',{maximumFractionDigits:2})+' DH';
+let db={dossiers:[]},view={p:'home',id:null,q:'',f:''},draft=null;
+try{const s=localStorage.getItem(KEY);if(s)db=JSON.parse(s)}catch(e){$('#msg').textContent='Stockage indisponible : les données ne seront pas gardées.'}
+function save(){try{localStorage.setItem(KEY,JSON.stringify(db));$('#msg').textContent='';return true}catch(e){$('#msg').textContent='Enregistrement impossible (mémoire pleine ?). Supprimez des photos.';return false}}
+const total=d=>(+d.devis||0)+(+d.supp||0);
+const paid=d=>(+d.payA||0)+(+d.payC||0);
+const rest=d=>Math.max(0,total(d)-paid(d));
+const days=d=>Math.floor((Date.now()-d.since)/864e5);
+const late=d=>LIMIT[d.etape]!==undefined&&days(d)>LIMIT[d.etape];
+const find=()=>db.dossiers.find(d=>d.id===view.id);
+const blank=()=>({id:'',client:'',tel:'',vehicule:'',immat:'',assurance:'',sinistre:'',expert:'',type:'Tôlerie',tech:'',devis:'',supp:'',franchise:'',payA:'',payC:'',etape:'Réception',notes:'',pieces:[],photos:[],details:'',lignes:[]});
+function go(p,id){view.p=p;view.id=id||null;draft=null;render();scrollTo(0,0)}
+function cards(list){return list.length?'<div class="list">'+list.map(d=>`<div class="card" data-open="${d.id}"><b>${esc(d.immat||'Sans matricule')}</b> · ${esc(d.vehicule)}<br>${esc(d.client)}<div class="mut">${esc(d.assurance||'Client direct')} · ${esc(d.type)}</div><span class="tag">${d.etape}</span> <span class="mut ${late(d)?'red':''}">${days(d)} j</span> ${rest(d)?`<span class="mut">· reste ${money(rest(d))}</span>`:''}</div>`).join('')+'</div>':'<div class="card mut">Aucun dossier.</div>'}
+function field(k,l,type,d){return `<div><label for="f_${k}">${l}</label><input id="f_${k}" data-k="${k}" type="${type}" ${type==='number'?'min="0" step="any" inputmode="decimal"':''} value="${esc(d[k])}"></div>`}
+function select(k,l,opts,d){return `<div><label for="f_${k}">${l}</label><select id="f_${k}" data-k="${k}">${opts.map(o=>`<option ${d[k]===o?'selected':''}>${o}</option>`).join('')}</select></div>`}
+const V={
+home(){const all=db.dossiers,open=all.filter(d=>d.etape!=='Clôturé'),lt=open.filter(late);
+return `<div class="grid"><div class="card"><div class="big">${open.length}</div>Dossiers ouverts</div><div class="card"><div class="big red">${lt.length}</div>En retard</div><div class="card"><div class="big">${money(all.reduce((s,d)=>s+rest(d),0))}</div>Reste à encaisser</div><div class="card"><div class="big green">${money(all.reduce((s,d)=>s+paid(d),0))}</div>Encaissé</div></div>
+<h2>Par étape</h2><div class="row">${STEPS.map(s=>`<button data-step="${s}">${s} (${all.filter(d=>d.etape===s).length})</button>`).join('')}</div><h2>À relancer</h2>${cards(lt)}
+${all.length?'':'<div class="row"><button data-act="demo">Charger un exemple fictif</button></div>'}`},
+list(){const q=view.q.toLowerCase();return `<input id="q" placeholder="Matricule, client, assurance, n° sinistre" value="${esc(view.q)}"><div class="row"><select id="flt"><option value="">Toutes les étapes</option>${STEPS.map(s=>`<option ${view.f===s?'selected':''}>${s}</option>`).join('')}</select></div><div id="res" style="margin-top:8px">${results(q)}</div>`},
+edit(){const d=draft||(draft={...blank(),...structuredClone(find()||{})});
+return `<h2>${d.id?'Dossier '+esc(d.immat):'Nouveau dossier'}</h2>
+<div class="card">${select('etape','Étape du dossier',STEPS,d)}<div class="row"><button class="pri" data-act="next">Étape suivante →</button></div></div>
+<div class="card"><b>Client et véhicule</b><div class="grid">${field('client','Client *','text',d)}${field('tel','Téléphone','tel',d)}${field('vehicule','Marque / modèle','text',d)}${field('immat','Matricule *','text',d)}${select('type','Travaux',['Tôlerie','Mécanique','Tôlerie + mécanique'],d)}${field('tech','Technicien','text',d)}</div></div>
+<div class="card"><b>Assurance</b><div class="grid">${field('assurance','Compagnie','text',d)}${field('sinistre','N° sinistre','text',d)}${field('expert','Expert','text',d)}${field('franchise','Franchise (DH)','number',d)}</div></div>
+<div class="card"><b>Montants (DH)</b><div class="grid">${field('devis','Devis TTC','number',d)}${field('supp','Supplément','number',d)}${field('payA','Payé par assurance','number',d)}${field('payC','Payé par client','number',d)}</div><p id="sum">${summary(d)}</p></div>
+<div class="card"><b>Pièces</b>${d.pieces.map((p,i)=>`<div class="row"><span style="flex:1">${esc(p.n)}</span><button data-piece="${i}">${p.s}</button><button data-delp="${i}" aria-label="Supprimer la pièce">✕</button></div>`).join('')}<div class="row"><input id="np" placeholder="Nom de la pièce" style="flex:1"><button data-act="addp">Ajouter</button></div></div>
+<div class="card"><b>Photos</b> <span class="mut">(8 max, touchez × pour retirer)</span><div class="row thumbs">${d.photos.map((p,i)=>`<div><img src="${esc(p)}" alt="Photo ${i+1}"><br><button data-delf="${i}">×</button></div>`).join('')}</div><input id="ph" type="file" accept="image/*" multiple aria-label="Ajouter des photos"></div>
+<div class="card"><b>Devis automatique</b><label for="f_details">Détails des dégâts / travaux</label><textarea id="f_details" data-k="details" rows="3" placeholder="Ex : choc avant droit, aile et pare-chocs à remplacer, peinture capot">${esc(d.details)}</textarea>
+<div class="row"><button id="aibtn" data-act="ai" ${ai?'':'hidden'}>✨ Proposer les lignes (photos + détails)</button></div><datalist id="tarifs">${Object.keys(db.tarifs||{}).map(k=>`<option value="${esc(k)}">`).join('')}</datalist>
+${d.lignes.map((l,i)=>`<div class="ligne"><input list="tarifs" data-l="${i}" data-f="d" aria-label="Désignation" placeholder="Désignation" value="${esc(l.d)}"><div class="row"><input style="width:70px" type="number" min="0" step="any" data-l="${i}" data-f="q" aria-label="Quantité" value="${esc(l.q)}"><input style="flex:1;width:80px" type="number" min="0" step="any" data-l="${i}" data-f="pu" aria-label="Prix unitaire HT" placeholder="Prix unitaire HT" value="${esc(l.pu)}"><button data-dell="${i}" aria-label="Supprimer la ligne">✕</button></div></div>`).join('')}
+<div class="row"><button data-act="addl">+ Ligne</button></div><p id="tot">${totals(d)}</p><div class="row"><button class="pri" data-act="pdf">Devis PDF</button><button class="pri" data-act="word">Devis Word</button></div></div>
+<div class="card"><label for="f_notes">Notes</label><textarea id="f_notes" data-k="notes" rows="3">${esc(d.notes)}</textarea></div>
+<div class="row"><button class="pri" data-act="save">Enregistrer</button>${d.id?'<button class="red" data-act="del">Supprimer</button>':''}</div>`},
+data(){const g=db.garage||{};return `<h2>Infos du garage (sur le devis)</h2><div class="card">${[['adresse','Adresse'],['tel','Téléphone'],['ice','ICE']].map(([k,l])=>`<label for="g_${k}">${l}</label><input id="g_${k}" data-g="${k}" value="${esc(g[k])}">`).join('')}<label for="g_tva">TVA %</label><input id="g_tva" type="number" data-g="tva" value="${esc(g.tva??20)}"></div><h2>Sauvegarde et passage au PC</h2><div class="card">Les données restent dans ce navigateur. Pour les passer au PC : copiez la sauvegarde ici, envoyez-la vous, puis collez-la sur le PC et importez.<div class="row"><button class="pri" data-act="copy">Copier la sauvegarde</button></div><label for="io">Sauvegarde</label><textarea id="io" rows="6"></textarea><div class="row"><button data-act="imp">Importer (remplace tout)</button></div></div>`}};
+function results(q){return cards(db.dossiers.filter(d=>(!view.f||d.etape===view.f)&&[d.immat,d.client,d.assurance,d.sinistre,d.vehicule].join(' ').toLowerCase().includes(q)))}
+function summary(d){const t=total(d),c=d.assurance?Math.min(+d.franchise||0,t):t;return `Total <b>${money(t)}</b> · Part client ${money(c)} · Part assurance ${money(t-c)} · Reste <b class="${rest(d)?'red':'green'}">${money(rest(d))}</b>`}
+function render(){$('#app').innerHTML=V[view.p]();$('#nav').innerHTML=[['home','Accueil'],['list','Dossiers'],['edit','+ Nouveau'],['data','Sauvegarde']].map(([p,l])=>`<button data-go="${p}" class="${view.p===p?'on':''}">${l}</button>`).join('')}
+let armed='';
+function confirmTap(b,k){if(armed===k){armed='';return true}armed=k;b.textContent='Toucher encore pour confirmer';return false}
+function commit(){const d=draft;db.tarifs=db.tarifs||{};d.lignes.forEach(l=>{if(l.d.trim()&&+l.pu>0)db.tarifs[l.d.trim()]=+l.pu});if(!d.client.trim()||!d.immat.trim()){$('#msg').textContent='Client et matricule sont obligatoires.';scrollTo(0,0);return}
+const old=db.dossiers.find(x=>x.id===d.id),before=db.dossiers.slice();
+if(!old||old.etape!==d.etape)d.since=Date.now();
+if(old)db.dossiers[db.dossiers.indexOf(old)]=d;else{d.id='d'+Date.now();db.dossiers.unshift(d)}
+if(save()){go('list');return true}else{db.dossiers=before;if(!old)d.id=''}}
+document.addEventListener('click',e=>{const b=e.target.closest('button,[data-open]');if(!b)return;const x=b.dataset;
+if(x.go)return go(x.go);if(x.open)return go('edit',x.open);
+if(x.step){view.f=x.step;view.q='';return go('list')}
+if(x.piece!==undefined){const p=draft.pieces[x.piece],s=['À commander','Commandée','Reçue'];p.s=s[(s.indexOf(p.s)+1)%3];return render()}
+if(x.delp!==undefined){draft.pieces.splice(x.delp,1);return render()}
+if(x.dell!==undefined){draft.lignes.splice(x.dell,1);sync(draft);return render()}
+if(x.delf!==undefined){draft.photos.splice(x.delf,1);return render()}
+const a=x.act;
+if(a==='addp'){const n=$('#np').value.trim();if(n){draft.pieces.push({n,s:'À commander'});render()}}
+if(a==='next'){const i=STEPS.indexOf(draft.etape);if(i<STEPS.length-1){draft.etape=STEPS[i+1];render()}}
+if(a==='save')commit();
+if(a==='addl'){draft.lignes.push({d:'',q:1,pu:''});render()}
+if(a==='ai')propose(b);
+if(a==='pdf'||a==='word')devis(a,b);
+if(a==='del'&&confirmTap(b,'del')){db.dossiers=db.dossiers.filter(d=>d.id!==draft.id);save();go('list')}
+if(a==='demo'){db.dossiers.push({...blank(),id:'ex1',client:'Client Exemple',vehicule:'Dacia Logan',immat:'00000-A-0 (fictif)',assurance:'Assurance Exemple',devis:12000,franchise:1500,etape:'Expertise',since:Date.now()-7*864e5});save();render()}
+if(a==='copy'){const t=JSON.stringify(db);$('#io').value=t;$('#io').select();try{navigator.clipboard.writeText(t).then(()=>b.textContent='Copié ✓').catch(()=>b.textContent='Copiez le texte ci-dessous')}catch(e){b.textContent='Copiez le texte ci-dessous'}}
+if(a==='imp'){try{const n=JSON.parse($('#io').value);if(!Array.isArray(n.dossiers)||!n.dossiers.every(d=>d&&/^\w+$/.test(d.id)&&STEPS.includes(d.etape)&&Array.isArray(d.pieces)&&Array.isArray(d.photos)))throw 0;if(confirmTap(b,'imp')){const old=db;db=n;if(save())go('home');else db=old}}catch(err){$('#msg').textContent='Sauvegarde invalide.'}}});
+document.addEventListener('input',e=>{const t=e.target;
+if(t.dataset.g){db.garage=db.garage||{};db.garage[t.dataset.g]=t.value;save()}
+if(t.dataset.l!==undefined&&draft){const l=draft.lignes[t.dataset.l];l[t.dataset.f]=t.value;const known=db.tarifs?.[t.value.trim()];if(t.dataset.f==='d'&&known&&!l.pu){l.pu=known;t.parentNode.querySelector('[data-f=pu]').value=known}sync(draft)}if(t.dataset.k&&draft){draft[t.dataset.k]=t.value;const s=$('#sum');if(s)s.innerHTML=summary(draft)}
+if(t.id==='q'){view.q=t.value;$('#res').innerHTML=results(t.value.toLowerCase())}
+if(t.id==='flt'){view.f=t.value;$('#res').innerHTML=results(view.q.toLowerCase())}});
+document.addEventListener('change',async e=>{if(e.target.id!=='ph'||!draft)return;const d=draft;
+for(const f of e.target.files){if(d.photos.length>=8)break;try{const i=await createImageBitmap(f),k=Math.min(1,700/Math.max(i.width,i.height)),c=document.createElement('canvas');c.width=i.width*k;c.height=i.height*k;c.getContext('2d').drawImage(i,0,0,c.width,c.height);d.photos.push(c.toDataURL('image/jpeg',.6))}catch(err){$('#msg').textContent='Photo illisible.'}}
+if(draft===d)render()});
+const tva=()=>+(db.garage?.tva??20)||0;
+const r2=n=>Math.round(n*100)/100;
+const ht=d=>r2(d.lignes.reduce((s,l)=>s+(+l.q||0)*(+l.pu||0),0));
+const ttc=d=>r2(ht(d)*(1+tva()/100));
+function totals(d){return `Total HT ${money(ht(d))} · TVA ${tva()}% ${money(ttc(d)-ht(d))} · <b>TTC ${money(ttc(d))}</b>`}
+function sync(d){d.devis=ttc(d)||'';const f=$('#f_devis');if(f)f.value=d.devis;const t=$('#tot');if(t)t.innerHTML=totals(d);const s=$('#sum');if(s)s.innerHTML=summary(d)}
+const bytes=u=>Uint8Array.from(atob(u.split(',')[1]),c=>c.charCodeAt(0));
+async function propose(b){const d=draft;if(!d.details.trim()&&!d.photos.length){$('#msg').textContent='Ajoutez des photos ou des détails.';return}
+b.disabled=true;b.textContent='Analyse en cours…';
+try{const lim=await ai.limits(),opts={};if(lim.images&&d.photos.length)opts.images=d.photos.slice(0,lim.images.maxCount||4).map(p=>new Blob([bytes(p)],{type:'image/jpeg'}));
+const out=await ai.json('Tu aides un garage de tôlerie et mécanique au Maroc à préparer un devis. À partir des détails et des photos, liste les opérations et pièces nécessaires, en français. Ne donne aucun prix. Réponds uniquement en JSON: [{"d":"désignation","q":1}]. Détails: '+d.details+'. Véhicule: '+d.vehicule,opts);
+for(const l of out){const n=String(l.d||'').trim();if(n&&!d.lignes.some(x=>x.d===n))d.lignes.push({d:n,q:+l.q||1,pu:db.tarifs?.[n]||''})}
+sync(d);if(draft===d){render();$('#msg').textContent='Lignes proposées : vérifiez-les et saisissez les prix.'}}
+catch(e){$('#msg').textContent='Proposition impossible pour le moment. Ajoutez les lignes à la main.';b.disabled=false;b.textContent='Réessayer'}}
+async function devis(kind,b){const d=draft;
+if(!d.client.trim()||!d.immat.trim()||!d.lignes.length||d.lignes.some(l=>!l.d.trim()||!(+l.q>0)||!(+l.pu>0))){$('#msg').textContent='Devis : remplissez client, matricule, et désignation, quantité, prix de chaque ligne.';scrollTo(0,0);return}
+if(!dl){$('#msg').textContent='Téléchargement indisponible dans cette vue.';scrollTo(0,0);return}
+if(!d.num){db.seq=(db.seq||0)+1;d.num=new Date().getFullYear()+'-'+String(db.seq).padStart(4,'0');save()}
+sync(d);
+try{const data=kind==='pdf'?makePdf(d):await makeDocx(d);await dl.save({filename:`Devis-${d.num}.${kind==='pdf'?'pdf':'docx'}`,data})}catch(e){console.error(e);$('#msg').textContent='Fichier non enregistré.';scrollTo(0,0)}}
+const num=n=>(+n||0).toLocaleString('fr-FR',{minimumFractionDigits:2,maximumFractionDigits:2}).replace(/\s/g,' ');
+function head(d){const g=db.garage||{};return{garage:[g.adresse,g.tel&&'Tél : '+g.tel,g.ice&&'ICE : '+g.ice].filter(Boolean),info:[['Date',new Date().toLocaleDateString('fr-FR')],['Client',d.client],['Téléphone',d.tel],['Véhicule',d.vehicule],['Matricule',d.immat],['Assurance',d.assurance],['N° sinistre',d.sinistre],['Expert',d.expert]].filter(x=>x[1]),
+tot:[['Total HT',ht(d)],[`TVA ${tva()}%`,r2(ttc(d)-ht(d))],['Total TTC (DH)',ttc(d)],...(+d.franchise?[['Franchise (part client)',+d.franchise]]:[])]}}
+function makePdf(d){const h=head(d),pages=[],imgs=[];let c='',y;
+const enc=s=>String(s).replace(/[’‘]/g,"'").replace(/[œ]/g,'oe').replace(/[^\x20-\x7e\xa0-\xff]/g,'?').replace(/[\\()]/g,'\\$&');
+const text=(x,t,size=10,bold)=>{c+=`BT /F${bold?2:1} ${size} Tf ${x} ${y} Td (${enc(t)}) Tj ET\n`};
+const right=(x,t,bold)=>{const w=[...t].reduce((s,ch)=>s+(/[ ,.]/.test(ch)?2.78:5.56),0);text(x-w,t,10,bold)};
+const line=()=>{c+=`40 ${y-5} m 555 ${y-5} l S\n`};
+const page=()=>{if(c)pages.push(c);c='';y=800};
+const cols=()=>{text(40,'Désignation',10,1);text(340,'Qté',10,1);text(400,'P.U. HT',10,1);text(505,'Total HT',10,1);line();y-=20};
+page();text(40,'NFLUXURIOUS',22,1);y-=16;h.garage.forEach(t=>{text(40,t);y-=13});y-=16;text(40,'DEVIS N° '+d.num,14,1);y-=20;
+h.info.forEach(([k,v])=>{text(40,k+' : '+v);y-=14});y-=14;cols();
+d.lignes.forEach(l=>{const parts=l.d.match(/.{1,52}(\s|$)|.{1,52}/g);if(y-parts.length*13<60){page();cols()}
+text(340,String(l.q));right(455,num(l.pu));right(555,num(l.q*l.pu));parts.forEach(p=>{text(40,p.trim());y-=13});line();y-=12});
+if(y<110)page();y-=8;h.tot.forEach(([k,v])=>{text(330,k,10,1);right(555,num(v),1);y-=16});
+d.photos.forEach((p,i)=>{if(i%4===0){page();text(40,'Photos - Devis N° '+d.num,12,1)}
+const b=atob(p.split(',')[1]);let w=0,hh=0;for(let j=2;j<b.length;){const m=b.charCodeAt(j+1),len=b.charCodeAt(j+2)*256+b.charCodeAt(j+3);if(m>=192&&m<=194){hh=b.charCodeAt(j+5)*256+b.charCodeAt(j+6);w=b.charCodeAt(j+7)*256+b.charCodeAt(j+8);break}j+=2+len}
+if(!w)return;const k=Math.min(250/w,340/hh),x=40+(i%2)*265,top=775-(Math.floor(i%4/2))*360;imgs.push({b,w,h:hh,page:pages.length});c+=`q ${w*k} 0 0 ${hh*k} ${x} ${top-hh*k} cm /I${imgs.length-1} Do Q\n`});
+pages.push(c);
+const objs=[];const add=o=>objs.push(o);add('<</Type/Catalog/Pages 2 0 R>>');add('');
+add('<</Type/Font/Subtype/Type1/BaseFont/Helvetica/Encoding/WinAnsiEncoding>>');add('<</Type/Font/Subtype/Type1/BaseFont/Helvetica-Bold/Encoding/WinAnsiEncoding>>');
+const ids=imgs.map(m=>add(`<</Type/XObject/Subtype/Image/Width ${m.w}/Height ${m.h}/ColorSpace/DeviceRGB/BitsPerComponent 8/Filter/DCTDecode/Length ${m.b.length}>>stream\n${m.b}\nendstream`));
+const kids=pages.map(p=>{const s=add(`<</Length ${p.length}>>stream\n${p}endstream`);return add(`<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]/Resources<</Font<</F1 3 0 R/F2 4 0 R>>/XObject<<${ids.map((id,i)=>`/I${i} ${id} 0 R`).join('')}>>>>/Contents ${s} 0 R>>`)});
+objs[1]=`<</Type/Pages/Count ${kids.length}/Kids[${kids.map(k=>k+' 0 R').join(' ')}]>>`;
+let out='%PDF-1.4\n';const off=objs.map((o,i)=>{const at=out.length;out+=`${i+1} 0 obj\n${o}\nendobj\n`;return at});
+const x=out.length;out+=`xref\n0 ${objs.length+1}\n0000000000 65535 f \n`+off.map(o=>String(o).padStart(10,'0')+' 00000 n \n').join('')+`trailer\n<</Size ${objs.length+1}/Root 1 0 R>>\nstartxref\n${x}\n%%EOF`;
+return new Blob([Uint8Array.from(out,ch=>ch.charCodeAt(0)&255)],{type:'application/pdf'})}
+async function makeDocx(d){const h=head(d),X=window.docx;const P=(t,o={})=>new X.Paragraph({children:[new X.TextRun({text:String(t),...o})]});
+const W=[4600,900,1700,1800];
+const row=(cells,bold)=>new X.TableRow({children:cells.map((t,i)=>new X.TableCell({width:{size:W[i],type:'dxa'},children:[P(t,{bold})]}))});
+const kids=[P('NFLUXURIOUS',{bold:true,size:44}),...h.garage.map(t=>P(t)),P(''),P('DEVIS N° '+d.num,{bold:true,size:28}),...h.info.map(([k,v])=>P(k+' : '+v)),P(''),
+new X.Table({columnWidths:W,rows:[row(['Désignation','Qté','P.U. HT','Total HT'],true),...d.lignes.map(l=>row([l.d,l.q,num(l.pu),num(l.q*l.pu)]))]}),P(''),...h.tot.map(([k,v])=>P(k+' : '+num(v),{bold:true}))];
+for(const p of d.photos){const i=await createImageBitmap(new Blob([bytes(p)],{type:'image/jpeg'})),k=Math.min(1,300/Math.max(i.width,i.height));kids.push(new X.Paragraph({children:[new X.ImageRun({type:'jpg',data:bytes(p),transformation:{width:i.width*k,height:i.height*k}})]}))}
+return X.Packer.toBlob(new X.Document({sections:[{properties:{page:{size:{width:11906,height:16838}}},children:kids}]}))}
+let ai=null,dl=window.claude?null:{save:async({filename,data})=>{const u=URL.createObjectURL(data),l=document.createElement('a');l.href=u;l.download=filename;document.body.append(l);l.click();l.remove();setTimeout(()=>URL.revokeObjectURL(u),6e4)}};
+window.claude?.use?.('sample').then(x=>{ai=x;const b=$('#aibtn');if(b)b.hidden=!x});
+window.claude?.use?.('downloads').then(x=>dl=x);
+window.claude?.hot?.snapshot?.(()=>({view,draft}));
+const start=s=>{if(s?.view){view=s.view;draft=s.draft}render()};
+window.claude?.hot?.ready?window.claude.hot.ready(start):start(window.claude?.hot?.data);
+</script></body></html>
